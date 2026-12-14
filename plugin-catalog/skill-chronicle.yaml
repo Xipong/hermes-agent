@@ -1,0 +1,25 @@
+name: skill-chronicle
+title: Skill Chronicle
+repo: https://github.com/Xipong/hermes-skill-chronicle
+sha: cce547e166e119c54ceb9ebf99f98f87531ab95e
+version: "0.1.0"
+description: >-
+  Browse checkpoints in Hermes Desktop by date, skill or ID, compare line changes
+  and edit existing local skill Markdown with conflict checks. Reads skill Markdown,
+  MEMORY.md, USER.md and SOUL.md into a local SQLite history that retains past text.
+  Reads optional Memory Rewind snapshots via local Git. Explicit saves use Hermes
+  skill management; memory and SOUL are read-only. No external network or model calls.
+maintainer: Xipong
+tier: community
+category: desktop
+requires_hermes: ">=0.23.6"
+docs_url: https://github.com/Xipong/hermes-skill-chronicle#readme
+screenshots:
+  - https://raw.githubusercontent.com/Xipong/hermes-skill-chronicle/cce547e166e119c54ceb9ebf99f98f87531ab95e/assets/history.png
+  - https://raw.githubusercontent.com/Xipong/hermes-skill-chronicle/cce547e166e119c54ceb9ebf99f98f87531ab95e/assets/editor.png
+platforms: []
+capabilities:
+  provides_tools: []
+  provides_hooks: [on_session_start, pre_tool_call, post_tool_call, on_session_end]
+  provides_middleware: []
+  requires_env: []
