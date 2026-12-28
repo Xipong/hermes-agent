@@ -1,4 +1,5 @@
 import { type McpServerEntry, normalizeEntry } from '@/lib/mcp-servers'
+import type { ImportedMcpPolicy } from '../../../../electron/mcp-source-discovery'
 
 export type AddServerAuth = 'bearer' | 'none' | 'oauth'
 
@@ -24,6 +25,7 @@ export interface AddServerDraft {
   env: DraftPair[]
   headers: DraftPair[]
   name: string
+  importedPolicy?: ImportedMcpPolicy
   passthrough: DraftValue[]
   transport: AddServerTransport
   url: string
@@ -103,7 +105,7 @@ function stdioEntry(draft: AddServerDraft): McpServerEntry {
 }
 
 export const entryOfDraft = (draft: AddServerDraft): McpServerEntry =>
-  draft.transport === 'http' ? httpEntry(draft) : stdioEntry(draft)
+  ({ ...(draft.transport === 'http' ? httpEntry(draft) : stdioEntry(draft)), ...draft.importedPolicy })
 
 type EntryValue = McpServerEntry[string]
 

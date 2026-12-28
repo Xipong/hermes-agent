@@ -100,3 +100,24 @@ it.each(['claude-desktop', 'claude-code-export', 'codex-export'] as const)(
     expect(setMcpBearerToken).not.toHaveBeenCalled()
   }
 )
+
+it('shows and saves a discovered empty allowlist and timeouts verbatim, not a widened draft', async () => {
+  const policy = { tools: { include: [], resources: false, prompts: false }, connect_timeout: 1.5, timeout: 2 }
+  const discoverLocalMcp = vi.fn(async () => ({
+    status: 'ok', source: 'codex-export',
+    candidates: [{ name: 'fixture', config: { url: 'http://localhost:1234/mcp', ...policy } }],
+    skipped: 0
+  }))
+  vi.stubGlobal('hermesDesktop', { discoverLocalMcp })
+  const add = show()
+  fireEvent.change(screen.getByLabelText('Local client'), { target: { value: 'codex-export' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Find MCP servers' }))
+  fireEvent.change(await screen.findByLabelText('Choose a server to review'), { target: { value: 'fixture' } })
+  expect(screen.getByText('Imported tool restrictions and timeouts (retained on Save)')).toBeTruthy()
+  expect(add).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(add).toHaveBeenCalledWith(
+    'fixture', { url: 'http://localhost:1234/mcp', ...policy },
+    { connectionId: 'local', profile: 'fixture-owner' }
+  ))
+})

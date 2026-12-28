@@ -232,6 +232,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       findLocalMcpEmpty: string
       findLocalMcpSkipped: string
       findLocalMcpReview: string
+      findLocalMcpPolicy: string
       findLocalMcpUnavailable: string
       name: string
       nameTaken: string

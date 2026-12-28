@@ -1549,6 +1549,7 @@
     "connectorsPage.add.findLocalMcp",
     "connectorsPage.add.findLocalMcpEmpty",
     "connectorsPage.add.findLocalMcpHint",
+    "connectorsPage.add.findLocalMcpPolicy",
     "connectorsPage.add.findLocalMcpReview",
     "connectorsPage.add.findLocalMcpSkipped",
     "connectorsPage.add.findLocalMcpSource",

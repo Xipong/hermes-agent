@@ -210,7 +210,7 @@ it('a retry takes down the earlier notice, whose Sign out would delete the new s
 it('a discovered entry is saved only to its exact consented local owner', async () => {
   const local = { connectionId: 'local', profile: 'ops' } as const
   const { api, disk, result } = await openPage({}, undefined, local)
-  const entry = { command: 'uvx', args: ['fixture-package'] }
+  const entry = { command: 'uvx', args: ['fixture-package'], tools: { include: [], resources: false, prompts: false }, connect_timeout: 1.5, timeout: 2 }
   await act(async () => {
     expect(await result.current.addServerEntry('fixture', entry, { connectionId: 'local', profile: 'other' })).toBe(false)
   })

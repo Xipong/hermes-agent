@@ -174,6 +174,7 @@ export const en: Translations = {
       findLocalMcpEmpty: 'No supported non-secret entries in this source.',
       findLocalMcpSkipped: 'Some private or unsupported settings were skipped.',
       findLocalMcpReview: 'Choose a server to review',
+      findLocalMcpPolicy: 'Imported tool restrictions and timeouts (retained on Save)',
       findLocalMcpUnavailable: 'Discovery unavailable for this source or profile.',
       name: 'Name',
       nameTaken: 'That name is already used.',

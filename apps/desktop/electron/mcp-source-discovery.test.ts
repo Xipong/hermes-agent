@@ -156,7 +156,7 @@ it.each(['claude-code-export', 'codex-export'] as const)('uses only explicit con
 })
 
 // Real stdlib parser against synthetic TOML; no client configuration is read.
-it.runIf(!!process.env.HERMES_FIXTURE_PYTHON)('parses selected native TOML with a trusted Python and skips unsupported private or filter metadata', async () => {
+it.runIf(!!process.env.HERMES_FIXTURE_PYTHON)('parses selected native TOML with a trusted Python and skips unsupported private metadata', async () => {
   const python = process.env.HERMES_FIXTURE_PYTHON!
   const fixtureToml = Buffer.from(`
 private = "fixture-only"
@@ -181,8 +181,27 @@ url = "https://example.invalid/mcp"
   expect(result).toEqual({ candidates: [
     { name: 'package', config: { command: 'uvx', args: ['fixture-package'] } },
     { name: 'local', config: { url: 'http://localhost:1234/mcp' } },
-    { name: 'v6', config: { url: 'http://[::1]:1234/mcp' } }
-  ], skipped: 3 })
+    { name: 'v6', config: { url: 'http://[::1]:1234/mcp' } },
+    { name: 'filtered', config: { command: 'uvx', args: ['fixture'], tools: { resources: false, prompts: false, include: ['one'] } } }
+  ], skipped: 2 })
   expect(JSON.stringify(result)).not.toContain('fixture-only')
   expect(await previewCodexToml(Buffer.from('not valid :'), python)).toBeNull()
+})
+
+it('preserves literal allow then deny, including empty allowlist, and explicit timeouts; rejects ambiguous permissions', () => {
+  const local = { url: 'http://localhost:1234/mcp' }
+  const doc = { mcp_servers: {
+    both: { ...local, enabled_tools: ['one', 'two'], disabled_tools: ['two'], startup_timeout_sec: 1.5, tool_timeout_sec: 2 },
+    empty: { ...local, enabled_tools: [], disabled_tools: ['one'] },
+    denied: { ...local, disabled_tools: ['one'] },
+    wildcard: { ...local, enabled_tools: ['*'] },
+    whitespace: { ...local, enabled_tools: [' one'] },
+    approval: { ...local, enabled_tools: [], tools: { one: { approval_mode: 'prompt' } } },
+    invalidTime: { ...local, tool_timeout_sec: 0 }
+  } }
+  expect(extractLocalMcpCandidates(JSON.stringify(doc))).toEqual({ candidates: [
+    { name: 'both', config: { ...local, tools: { resources: false, prompts: false, include: ['one'] }, connect_timeout: 1.5, timeout: 2 } },
+    { name: 'empty', config: { ...local, tools: { resources: false, prompts: false, include: [] } } },
+    { name: 'denied', config: { ...local, tools: { resources: false, prompts: false, exclude: ['one'] } } }
+  ], skipped: 4 })
 })

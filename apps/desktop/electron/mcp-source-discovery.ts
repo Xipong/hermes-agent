@@ -10,9 +10,14 @@ export interface LocalMcpDiscoveryTarget {
   connectionId: 'local'
   profile: string
 }
+export type ImportedMcpPolicy = {
+  tools?: { include?: string[]; exclude?: string[]; resources: false; prompts: false }
+  connect_timeout?: number
+  timeout?: number
+}
 export interface LocalMcpCandidate {
   name: string
-  config: { command: string; args: string[] } | { url: string }
+  config: ({ command: string; args: string[] } | { url: string }) & ImportedMcpPolicy
 }
 export interface LocalMcpPreview {
   candidates: LocalMcpCandidate[]
@@ -89,8 +94,36 @@ function localEndpoint(raw: unknown): null | { url: string } {
   }
 }
 
+// Codex filters are literal allow-then-deny. Hermes include wins, so subtract
+// first. Reject Hermes glob metacharacters and normalized/ambiguous names.
+const POLICY_FIELDS = ['enabled_tools', 'disabled_tools', 'startup_timeout_sec', 'tool_timeout_sec']
+function literalNames(raw: unknown): string[] | null {
+  if (!Array.isArray(raw) || raw.length > 128 || raw.some(name =>
+    typeof name !== 'string' || name.length < 1 || name.length > 128 ||
+    !/^[A-Za-z0-9_.-]+$/.test(name))) return null
+  return [...new Set(raw)]
+}
+function importedPolicy(raw: Record<string, unknown>): ImportedMcpPolicy | null {
+  const policy: ImportedMcpPolicy = {}
+  const allow = 'enabled_tools' in raw ? literalNames(raw.enabled_tools) : undefined
+  const deny = 'disabled_tools' in raw ? literalNames(raw.disabled_tools) : undefined
+  if (allow === null || deny === null) return null
+  if (allow !== undefined || deny !== undefined) {
+    policy.tools = { resources: false, prompts: false }
+    if (allow !== undefined) policy.tools.include = allow.filter(name => !deny?.includes(name))
+    else if (deny !== undefined) policy.tools.exclude = deny
+  }
+  for (const [source, dest] of [['startup_timeout_sec', 'connect_timeout'], ['tool_timeout_sec', 'timeout']] as const) {
+    if (!(source in raw)) continue
+    const n = raw[source]
+    if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0 || n > 86400) return null
+    policy[dest] = n
+  }
+  return policy
+}
+
 /** Pure extraction. No arbitrary fields (including env, headers, auth, cwd,
- * enabled/disabled, or tool permissions) leave the local trusted process. */
+ * enabled/disabled, or unsupported tool permissions) leave the local trusted process. */
 export function extractLocalMcpCandidates(text: string): LocalMcpPreview {
   let parsed: unknown
   try {
@@ -108,7 +141,9 @@ export function extractLocalMcpCandidates(text: string): LocalMcpPreview {
     const type = raw.transport ?? raw.type
     // Refuse rather than drop unrepresentable or authorization-related settings.
     if (raw.transport !== undefined && raw.type !== undefined && raw.transport !== raw.type) continue
-    const fields = Object.keys(raw)
+    const policy = importedPolicy(raw)
+    if (!policy) continue
+    const fields = Object.keys(raw).filter(key => !POLICY_FIELDS.includes(key))
     const allowed =
       typeof raw.url === 'string'
         ? fields.every(key => ['url', 'type', 'transport'].includes(key)) &&
@@ -117,7 +152,7 @@ export function extractLocalMcpCandidates(text: string): LocalMcpPreview {
         : fields.every(key => ['command', 'args', 'type', 'transport'].includes(key)) &&
           (type === undefined || type === 'stdio') &&
           publicPackage(raw.command, raw.args)
-    if (allowed) candidates.push({ name, config: allowed })
+    if (allowed) candidates.push({ name, config: { ...allowed, ...policy } })
   }
   return { candidates, skipped: entries.length - candidates.length }
 }
@@ -196,6 +231,7 @@ export async function readLocalMcpSource(
 // Filter before emitting, then validate the resulting candidates again in JS.
 const TOML_MCP_PREVIEW = String.raw`
 import json
+import math
 import re
 import sys
 import tomllib
@@ -206,6 +242,22 @@ def sanitized(name, raw):
         return None
     if not isinstance(raw, dict):
         return None
+    policy = {}
+    for key in ("enabled_tools", "disabled_tools"):
+        if key not in raw:
+            continue
+        items = raw[key]
+        if not isinstance(items, list) or len(items) > 128 or not all(isinstance(item, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", item) for item in items):
+            return None
+        policy[key] = items
+    for key in ("startup_timeout_sec", "tool_timeout_sec"):
+        if key not in raw:
+            continue
+        seconds = raw[key]
+        if type(seconds) not in (int, float) or not math.isfinite(seconds) or not 0 < seconds <= 86400:
+            return None
+        policy[key] = seconds
+    raw = {key: value for key, value in raw.items() if key not in policy}
     if "url" in raw:
         if set(raw) - {"url", "type", "transport"} or not isinstance(raw["url"], str):
             return None
@@ -217,7 +269,7 @@ def sanitized(name, raw):
                 return None
         except ValueError:
             return None
-        return raw if raw.get("type", "http") == raw.get("transport", "http") == "http" else None
+        return {**raw, **policy} if raw.get("type", "http") == raw.get("transport", "http") == "http" else None
     if set(raw) - {"command", "args", "type", "transport"}:
         return None
     if raw.get("type", "stdio") != "stdio" or raw.get("transport", "stdio") != "stdio":
@@ -226,9 +278,9 @@ def sanitized(name, raw):
     if not isinstance(args, list) or not all(isinstance(a, str) and len(a) <= 100 for a in args):
         return None
     if raw.get("command") == "npx" and len(args) == 2 and args[0] in ("-y", "--yes") and re.fullmatch(r"(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*(?:@[0-9a-z][0-9a-z.+-]*)?", args[1], re.I | re.ASCII):
-        return raw
+        return {**raw, **policy}
     if raw.get("command") == "uvx" and len(args) == 1 and re.fullmatch(r"[a-z0-9][a-z0-9._-]*(?:==[0-9][0-9a-z.+-]*)?", args[0], re.I | re.ASCII):
-        return raw
+        return {**raw, **policy}
     return None
 
 try:

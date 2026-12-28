@@ -481,6 +481,7 @@
   "connectorsPage.add.findLocalMcp": ["ar","de","es","fr","ja","ru","zh","zh-hant"],
   "connectorsPage.add.findLocalMcpEmpty": ["ar","de","es","fr","ja","ru","zh","zh-hant"],
   "connectorsPage.add.findLocalMcpHint": ["ar","de","es","fr","ja","ru","zh","zh-hant"],
+  "connectorsPage.add.findLocalMcpPolicy": ["ar","de","es","fr","ja","ru","zh","zh-hant"],
   "connectorsPage.add.findLocalMcpReview": ["ar","de","es","fr","ja","ru","zh","zh-hant"],
   "connectorsPage.add.findLocalMcpSkipped": ["ar","de","es","fr","ja","ru","zh","zh-hant"],
   "connectorsPage.add.findLocalMcpSource": ["ar","de","es","fr","ja","ru","zh","zh-hant"],

@@ -54,7 +54,12 @@ export function AddServerForm({ discoveryTarget, draft, nameTaken, onChange, onD
           target={discoveryTarget}
         />
       )}
-      <PasteBox copy={copy} onFill={onChange} previous={draft} />
+      {draft.importedPolicy && Object.keys(draft.importedPolicy).length > 0 && (
+        <Fieldset label={copy.findLocalMcpPolicy}>
+          <pre className="whitespace-pre-wrap break-all text-xs">{JSON.stringify(draft.importedPolicy, null, 2)}</pre>
+        </Fieldset>
+      )}
+      <PasteBox copy={copy} onFill={next => onChange({ ...next, importedPolicy: draft.importedPolicy })} previous={draft} />
 
       <Field label={copy.name}>
         <Input onChange={event => set({ name: event.currentTarget.value })} size="sm" value={draft.name} />
@@ -285,7 +290,15 @@ function LocalMcpDiscovery({
                   const value = event.currentTarget.value
                   setSelected(value)
                   const candidate = result.candidates.find(entry => entry.name === value)
-                  if (candidate) onFill(draftFromEntry(candidate.name, candidate.config, EMPTY_ADD_DRAFT))
+                  if (candidate) {
+                    const { tools, timeout, connect_timeout } = candidate.config
+                    const importedPolicy = {
+                      ...(tools === undefined ? {} : { tools }),
+                      ...(timeout === undefined ? {} : { timeout }),
+                      ...(connect_timeout === undefined ? {} : { connect_timeout })
+                    }
+                    onFill({ ...draftFromEntry(candidate.name, candidate.config, EMPTY_ADD_DRAFT), importedPolicy })
+                  }
                 }}
                 value={selected}
               >
