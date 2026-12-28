@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Codicon } from '@/components/ui/codicon'
@@ -9,6 +9,12 @@ import { useI18n } from '@/i18n'
 import type { Translations } from '@/i18n/types'
 import { parseMcpImport } from '@/lib/mcp-import'
 
+import type {
+  LocalMcpDiscoveryResult,
+  LocalMcpDiscoveryTarget,
+  LocalMcpSource
+} from '../../../../electron/mcp-source-discovery'
+
 import {
   type AddServerAuth,
   type AddServerDraft,
@@ -17,7 +23,8 @@ import {
   type DraftPair,
   type DraftValue,
   emptyPair,
-  emptyValue
+  emptyValue,
+  EMPTY_ADD_DRAFT
 } from './add-server-draft'
 
 type AddCopy = Translations['connectorsPage']['add']
@@ -25,18 +32,28 @@ type AddCopy = Translations['connectorsPage']['add']
 type SetDraft = (patch: Partial<AddServerDraft>) => void
 
 export interface AddServerFormProps {
+  discoveryTarget?: LocalMcpDiscoveryTarget
   draft: AddServerDraft
   nameTaken: boolean
   onChange: (next: AddServerDraft) => void
+  onDiscoveryFill?: (next: AddServerDraft, target: LocalMcpDiscoveryTarget) => void
 }
 
-export function AddServerForm({ draft, nameTaken, onChange }: AddServerFormProps) {
+export function AddServerForm({ discoveryTarget, draft, nameTaken, onChange, onDiscoveryFill }: AddServerFormProps) {
   const { t } = useI18n()
   const copy = t.connectorsPage.add
   const set: SetDraft = patch => onChange({ ...draft, ...patch })
 
   return (
     <div className="grid gap-4" data-slot="add-server-form">
+      {discoveryTarget && onDiscoveryFill && window.hermesDesktop?.discoverLocalMcp && (
+        <LocalMcpDiscovery
+          copy={copy}
+          key={discoveryTarget.profile}
+          onFill={next => onDiscoveryFill(next, discoveryTarget)}
+          target={discoveryTarget}
+        />
+      )}
       <PasteBox copy={copy} onFill={onChange} previous={draft} />
 
       <Field label={copy.name}>
@@ -184,6 +201,108 @@ function PasteBox({
         value={text}
       />
       {failed ? <p className="text-[0.65rem] text-(--ui-text-tertiary)">{copy.pasteNoMatch}</p> : null}
+    </Fieldset>
+  )
+}
+
+/** Intentional, per-source discovery; main asks for native consent before any reads. */
+function LocalMcpDiscovery({
+  copy,
+  onFill,
+  target
+}: {
+  copy: AddCopy
+  onFill: (next: AddServerDraft) => void
+  target: LocalMcpDiscoveryTarget
+}) {
+  const [source, setSource] = useState<LocalMcpSource>('cursor')
+  const [result, setResult] = useState<LocalMcpDiscoveryResult | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [selected, setSelected] = useState('')
+  const serial = useRef(0)
+  useEffect(
+    () => () => {
+      serial.current += 1
+    },
+    [target.connectionId, target.profile]
+  )
+
+  async function discover() {
+    const ticket = ++serial.current
+    setBusy(true)
+    setResult(null)
+    setSelected('')
+    try {
+      const next = await window.hermesDesktop.discoverLocalMcp!({ source, target })
+      if (ticket === serial.current)
+        setResult(next.status === 'ok' && next.source !== source ? { status: 'refused' } : next)
+    } catch {
+      if (ticket === serial.current) setResult({ status: 'unavailable' })
+    } finally {
+      if (ticket === serial.current) setBusy(false)
+    }
+  }
+
+  return (
+    <Fieldset label={copy.findLocalMcp}>
+      <p className="text-[0.65rem] text-(--ui-text-tertiary)">{copy.findLocalMcpHint}</p>
+      <div className="flex items-center gap-2">
+        <select
+          aria-label={copy.findLocalMcpSource}
+          className="min-w-0 flex-1 rounded border border-(--ui-stroke-tertiary) bg-(--ui-bg-elevated) px-2 py-1 text-xs"
+          disabled={busy}
+          onChange={event => {
+            const next = event.currentTarget.value
+            if (next === 'cursor' || next === 'claude-desktop' || next === 'claude-code-export' || next === 'codex-export') {
+              setSource(next)
+              setResult(null)
+              setSelected('')
+            }
+          }}
+          value={source}
+        >
+          <option value="cursor">Cursor</option>
+          <option value="claude-desktop">Claude Desktop</option>
+          <option value="claude-code-export">Claude Code (JSON export)</option>
+          <option value="codex-export">Codex (JSON export)</option>
+        </select>
+        <Button disabled={busy} loading={busy} onClick={() => void discover()} size="xs" variant="outline">
+          {copy.findLocalMcp}
+        </Button>
+      </div>
+      {result?.status === 'ok' && (
+        <>
+          {result.candidates.length === 0 && (
+            <p className="text-[0.65rem] text-(--ui-text-tertiary)">{copy.findLocalMcpEmpty}</p>
+          )}
+          {result.skipped > 0 && <p className="text-[0.65rem] text-(--ui-text-tertiary)">{copy.findLocalMcpSkipped}</p>}
+          {result.candidates.length > 0 && (
+            <label className="grid gap-1">
+              <span className="text-xs">{copy.findLocalMcpReview}</span>
+              <select
+                className="rounded border border-(--ui-stroke-tertiary) bg-(--ui-bg-elevated) px-2 py-1 text-xs"
+                onChange={event => {
+                  const value = event.currentTarget.value
+                  setSelected(value)
+                  const candidate = result.candidates.find(entry => entry.name === value)
+                  if (candidate) onFill(draftFromEntry(candidate.name, candidate.config, EMPTY_ADD_DRAFT))
+                }}
+                value={selected}
+              >
+                <option value="">{copy.findLocalMcpReview}</option>
+                {result.candidates.map(candidate => (
+                  <option key={candidate.name} value={candidate.name}>
+                    {candidate.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </>
+      )}
+      {result && result.status !== 'ok' && result.status !== 'cancelled' && (
+        <p className="text-[0.65rem] text-(--ui-text-tertiary)">{copy.findLocalMcpUnavailable}</p>
+      )}
     </Fieldset>
   )
 }

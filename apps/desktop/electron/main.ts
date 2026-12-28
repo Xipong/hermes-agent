@@ -425,6 +425,7 @@ import {
   waitForManagedUpdateOperations
 } from './managed-ssh-update'
 import { registerMcpOauthCallbackIpc } from './mcp-oauth-callback-ipc'
+import { createLocalMcpDiscovery, isSelectedMcpExport, localMcpSourceLabel, readLocalMcpSource, sourceLocation } from './mcp-source-discovery'
 import { isMediaCapturePermission } from './media-capture-permission'
 import { createMediaProtocolHandler, MEDIA_PROTOCOL, mediaProtocolDownloadName } from './media-protocol'
 import { fetchLocalMedia } from './media-range'
@@ -15730,6 +15731,54 @@ registerGitIpc({ primaryProfileKey, resolveGhBinary, resolveGitBinary, root: HER
 
 // Client-side loopback callback for MCP OAuth against remote backends.
 registerMcpOauthCallbackIpc()
+
+// Explicitly local, source-specific native consent; no renderer path or
+// permission to read general client settings is ever accepted.
+const discoverLocalMcp = createLocalMcpDiscovery<Electron.WebContents>({
+  ownsTarget: (sender, target) => {
+    const parent = BrowserWindow.fromWebContents(sender)
+    return Boolean(
+      parent && parent === mainWindow && !parent.isDestroyed() && !sender.isDestroyed() &&
+      target.connectionId === 'local' && PROFILE_NAME_RE.test(target.profile) &&
+      (target.profile === 'default' || directoryExists(path.join(HERMES_HOME, 'profiles', target.profile))) &&
+      !primaryBackendIsRemote() && !profileHasRemoteConnection(readDesktopConnectionConfig(), target.profile)
+    )
+  },
+  consent: async (sender, source, target) => {
+    const parent = BrowserWindow.fromWebContents(sender)
+    if (!parent || parent.isDestroyed()) return false
+    const { response } = await dialog.showMessageBox(parent, {
+      buttons: ['Search', 'Cancel'],
+      cancelId: 1,
+      defaultId: 1,
+      detail: 'Read only this client’s dedicated MCP configuration or a JSON export you choose on this computer. Entries with private or unsupported settings will be skipped. Nothing will connect or be saved until you review a candidate and choose Save.',
+      message: `Find MCP servers in ${localMcpSourceLabel(source)} for local profile “${target.profile}”?`,
+      noLink: true,
+      type: 'question'
+    })
+    return response === 0
+  },
+  read: async (source, sender, stillOwned) => {
+    if (isSelectedMcpExport(source)) {
+      const parent = BrowserWindow.fromWebContents(sender)
+      if (!parent || parent.isDestroyed() || !stillOwned()) return null
+      const picked = await dialog.showOpenDialog(parent, {
+        title: `Choose a dedicated MCP JSON export from ${localMcpSourceLabel(source)}`,
+        filters: [{ name: 'MCP JSON export', extensions: ['json'] }],
+        properties: ['openFile']
+      })
+      if (picked.canceled || picked.filePaths.length !== 1 || !stillOwned()) return null
+      const selected = picked.filePaths[0]
+      if (path.extname(selected).toLowerCase() !== '.json') return null
+      return readLocalMcpSource({ root: path.dirname(selected), parts: [path.basename(selected)] })
+    }
+    const location = sourceLocation(source, process.platform, { home: app.getPath('home'), appData: app.getPath('appData') })
+    return location ? readLocalMcpSource(location) : Promise.resolve(null)
+  }
+})
+ipcMain.handle('hermes:mcp:discover-local', (event, request) =>
+  event.senderFrame === event.sender.mainFrame ? discoverLocalMcp(event.sender, request) : { status: 'refused' }
+)
 
 // Embedded terminal PTY host (hermes:terminal:*) — see terminal-ipc.ts.
 const terminalIpc = registerTerminalIpc({
