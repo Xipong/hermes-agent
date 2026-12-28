@@ -61,7 +61,7 @@ export function AddServerDialog({ controller, onOpenChange, open, profile }: Add
         return
       }
 
-      if (draft.transport === 'http' && draft.auth === 'bearer' && draft.bearer.trim() !== '') {
+      if (draft.transport !== 'stdio' && draft.auth === 'bearer' && draft.bearer.trim() !== '') {
         await setMcpBearerToken(profile, name, draft.bearer.trim())
         controller.refetchConfig()
       }

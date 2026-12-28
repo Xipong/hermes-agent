@@ -2,7 +2,7 @@ import { type McpServerEntry, normalizeEntry } from '@/lib/mcp-servers'
 
 export type AddServerAuth = 'bearer' | 'none' | 'oauth'
 
-export type AddServerTransport = 'http' | 'stdio'
+export type AddServerTransport = 'http' | 'sse' | 'stdio'
 
 export interface DraftValue {
   id: number
@@ -66,6 +66,10 @@ function httpEntry(draft: AddServerDraft): McpServerEntry {
   const headers = filledPairs(draft.headers)
   const entry: McpServerEntry = { url: draft.url.trim() }
 
+  if (draft.transport === 'sse') {
+    entry.transport = 'sse'
+  }
+
   if (Object.keys(headers).length > 0) {
     entry.headers = headers
   }
@@ -103,7 +107,7 @@ function stdioEntry(draft: AddServerDraft): McpServerEntry {
 }
 
 export const entryOfDraft = (draft: AddServerDraft): McpServerEntry =>
-  draft.transport === 'http' ? httpEntry(draft) : stdioEntry(draft)
+  draft.transport === 'stdio' ? stdioEntry(draft) : httpEntry(draft)
 
 type EntryValue = McpServerEntry[string]
 
@@ -131,7 +135,7 @@ export function draftFromEntry(name: string, raw: McpServerEntry, previous: AddS
       bearer: previous.bearer,
       headers: Object.entries(asRecord(entry.headers)).map(([key, value]) => emptyPair(key, asString(value))),
       name: named,
-      transport: 'http',
+      transport: entry.transport === 'sse' ? 'sse' : 'http',
       url
     }
   }

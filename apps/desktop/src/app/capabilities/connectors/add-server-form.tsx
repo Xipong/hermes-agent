@@ -49,7 +49,8 @@ export function AddServerForm({ draft, nameTaken, onChange }: AddServerFormProps
           onChange={(next: AddServerTransport) => set({ transport: next })}
           options={[
             { id: 'stdio', label: copy.typeStdio },
-            { id: 'http', label: copy.typeHttp }
+            { id: 'http', label: copy.typeHttp },
+            { id: 'sse', label: 'SSE' }
           ]}
           value={draft.transport}
         />

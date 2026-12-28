@@ -265,6 +265,31 @@ A server with `headers` and no `auth: oauth` authenticates with those headers on
 
 HTTP and SSE servers honor the standard proxy settings: `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` (a `socks://` alias is normalized to `socks5://`, and a value without a scheme such as `proxy.corp:3128` is read as `http://proxy.corp:3128`, as `curl` reads it), then the OS proxy (Windows registry, macOS system settings), with `NO_PROXY` hosts — including CIDR ranges and `*.example.com` patterns — connecting directly.
 
+### MCP servers on the Windows host of a WSL installation
+
+A URL is interpreted from the Hermes process, not from the machine displaying the
+Desktop app or browser. A Windows server on the same PC can be reached directly
+when Windows and WSL already share loopback through [mirrored networking](../windows-wsl-quickstart.md#networking-wsl--windows).
+Use the exact endpoint published by the server, for example:
+
+```yaml
+mcp_servers:
+  editor:
+    url: "http://localhost:8765/sse"
+    transport: sse
+```
+
+For a Streamable HTTP endpoint omit `transport` (the existing HTTP default); for
+legacy SSE choose SSE explicitly in the Desktop add form, or run
+`hermes mcp add editor --url http://localhost:8765/sse --transport sse` from the
+Hermes CLI. These settings choose the protocol, not a network namespace.
+
+In WSL NAT mode a Windows loopback-only server is not available at Linux
+`localhost`. No MCP address discovery or Windows relay is performed. Configure a
+supported endpoint that is actually reachable from the Hermes process, or use
+mirrored networking. The configured URL is the destination; Hermes does not
+reinterpret a failed localhost connection as a different host.
+
 ### OAuth-authenticated HTTP servers
 
 Most hosted MCP servers (Cloudflare, Linear, Sentry, Atlassian, Asana, Figma, Stripe, …) require OAuth 2.1 instead of a static bearer token. Set `auth: oauth` and Hermes handles discovery, client identification, PKCE, token exchange, refresh, and step-up auth via the MCP Python SDK.
