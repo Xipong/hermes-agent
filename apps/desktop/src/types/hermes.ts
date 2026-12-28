@@ -1454,6 +1454,8 @@ export interface ComputerUseCheck {
   message: string
 }
 
+export type ComputerUseTarget = 'auto' | 'linux' | 'windows'
+
 export interface ComputerUseStatus {
   /** `sys.platform`: "darwin" | "win32" | "linux" | ... */
   platform: string
@@ -1476,6 +1478,11 @@ export interface ComputerUseStatus {
   source: ComputerUsePermissionSource | null
   /** Populated when the status probe itself failed. */
   error: string | null
+  /** Optional on older backends; choices only describe the existing selected driver. */
+  target?: string
+  target_choices?: ComputerUseTarget[]
+  target_error?: string | null
+  target_note?: string | null
 }
 
 export interface SessionSearchResult {

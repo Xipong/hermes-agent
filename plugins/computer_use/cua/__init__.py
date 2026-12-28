@@ -13,13 +13,23 @@ class CuaDriverProvider(ComputerUseProvider):
 
     def create_backend(self, *, permission_mode: str) -> ComputerUseBackend:
         from tools.computer_use.cua_backend import CuaDriverBackend
-        return CuaDriverBackend(permission_mode=permission_mode)
+        from tools.computer_use.target import require_current_target
+
+        target = require_current_target()
+        backend = CuaDriverBackend(permission_mode=permission_mode)
+        backend._configured_target = target
+        return backend
 
     def is_available(self) -> bool:
         """macOS/Windows/Linux + cua-driver binary (or env override). `hermes computer-use doctor` names blocked checks."""
         if sys.platform not in ("darwin", "win32", "linux"):
             return False
         from tools.computer_use.cua_backend_driver import cua_driver_binary_available
+        from tools.computer_use.target import ComputerUseTargetError, require_current_target
+        try:
+            require_current_target()
+        except ComputerUseTargetError:
+            return False
         if cua_driver_binary_available():
             return True
         # No host driver: the tool is still real when the desktop is placed inside a terminal backend whose image

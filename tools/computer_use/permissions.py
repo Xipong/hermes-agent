@@ -100,6 +100,13 @@ def computer_use_status(driver_cmd: Optional[str] = None) -> dict[str, Any]:
     out: dict[str, Any] = {"platform": plat, "platform_supported": plat in _RUNTIME_PLATFORMS,
                            "installed": bool(binary), "version": None, "ready": None, "can_grant": plat == "darwin",
                            "checks": [], "source": None, "error": None, **{k: None for k in _BOOLS}}
+    from tools.computer_use.target import current_target_status
+    selection = current_target_status(name, binary, explicit_override=bool(driver_cmd))
+    out.update(target=selection.target, target_choices=list(selection.choices),
+               target_error=selection.error, target_note=selection.note)
+    if selection.error:
+        out.update(can_grant=False, ready=False, error=selection.error)
+        return out
     if name != DEFAULT_BACKEND:  # another driver is selected: cua-driver probes and TCC grants do not apply
         out.update(platform_supported=True, can_grant=False)
         try:
@@ -133,6 +140,12 @@ def request_permissions_grant(driver_cmd: Optional[str] = None) -> int:
         print("Computer Use permissions are a macOS concept; nothing to grant here.")
         return 64
     from tools.computer_use.cua_backend_driver import resolve_cua_driver_cmd
+    from tools.computer_use.target import ComputerUseTargetError, require_current_target
+    try:
+        require_current_target()
+    except ComputerUseTargetError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
     binary = resolve_cua_driver_cmd(driver_cmd)
     if not binary:
         print("cua-driver: not installed. Run: hermes computer-use install")

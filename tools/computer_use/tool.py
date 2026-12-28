@@ -425,6 +425,8 @@ def _scoped_sid(session_id: str, device_task: Optional[str] = None) -> str:
 
 def _get_backend(session_id: str = "", device_task: Optional[str] = None) -> ComputerUseBackend:
     bare_sid, sid = str(session_id or ""), _scoped_sid(session_id, device_task)
+    from tools.computer_use.target import require_backend_target, require_current_target
+    target = "auto" if device_task else require_current_target()
     while True:
         with _backend_lock:
             # Mode resolved under the cache lock; YOLO mutation never holds the approval lock while releasing it.
@@ -443,6 +445,8 @@ def _get_backend(session_id: str = "", device_task: Optional[str] = None) -> Com
                         prepare()
                 backend.start()  # under the cache lock: one backend per session; a concurrent toggle releases it
                 return _install_backend(sid, backend, permission_mode, on_user_device=bool(device_task))
+            if not device_task:
+                require_backend_target(cached, target)
             from tools.computer_use.cua_backend import backend_display_stale, desktop_identity
             if (_backend_permission_modes.get(sid, "standard") == permission_mode
                     and not backend_display_stale(_backend_displays.get(sid, ""), desktop_identity())):
@@ -461,6 +465,7 @@ def _backend_for_call(session_id: str = "", device_task: Optional[str] = None) -
     lock; teardown needs that same lock. Never wait under the global cache lock.
     """
     from tools.computer_use.cua_backend import backend_display_stale, desktop_identity
+    from tools.computer_use.target import require_backend_target, require_current_target
 
     sid = _scoped_sid(session_id, device_task)
     while True:
@@ -480,6 +485,8 @@ def _backend_for_call(session_id: str = "", device_task: Optional[str] = None) -
                         or backend_display_stale(_backend_displays.get(sid, ""), desktop_identity())):
                     continue
                 _backend_last_used[sid] = time.monotonic()
+            if not device_task:
+                require_backend_target(backend, require_current_target())
             try:
                 yield backend
             finally:
@@ -552,6 +559,11 @@ def handle_computer_use(args: dict[str, Any], **kwargs) -> Any:
     except _bd_lease.HumanHasControl as e:
         return _refused(e)
     if admitted is not None:
+        from tools.computer_use.target import ComputerUseTargetError, require_current_target
+        try:
+            require_current_target()
+        except ComputerUseTargetError as e:
+            return json.dumps({"error": str(e)})
         _bd_ensure_started()  # headless gateway: bring the profile's screen up before the backend probes DISPLAY
     epoch = admitted.epoch if admitted is not None else None
     # Resolve before admission: the approval scope and actual delivery must agree.
@@ -570,6 +582,9 @@ def handle_computer_use(args: dict[str, Any], **kwargs) -> Any:
     try:
         backend = call.enter_context(_backend_for_call(session_id, device_task))
     except Exception as e:
+        from tools.computer_use.target import ComputerUseTargetError
+        if isinstance(e, ComputerUseTargetError):
+            return json.dumps({"error": str(e)})
         from plugins.computer_use import DEFAULT_BACKEND, configured_backend_name
         hint = ({"hint": "If the cua-driver binary is missing, run `hermes computer-use install`. If a Python "
                          "dependency is missing, the error above shows the exact install command."}

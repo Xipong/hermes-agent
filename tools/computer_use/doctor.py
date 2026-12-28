@@ -441,7 +441,17 @@ def run_doctor(driver_cmd: Optional[str] = None, *, include: Sequence[str] = (),
             with suppress(AttributeError, OSError):
                 stream.reconfigure(encoding="utf-8", errors="replace")
     from tools.computer_use.cua_backend_driver import resolve_cua_driver_cmd
+    from tools.computer_use.target import configured_target, current_target_status
     binary = resolve_cua_driver_cmd(driver_cmd)
+    target = configured_target()
+    if target != "auto":
+        from plugins.computer_use import configured_backend_name
+        selection = current_target_status(
+            configured_backend_name(), binary, target=target, explicit_override=bool(driver_cmd)
+        )
+        if selection.error:
+            print(selection.error, file=sys.stderr)
+            return 2
     if not binary:
         print(f"cua-driver: not installed (looked for {driver_cmd or 'cua-driver (PATH and canonical install paths)'!r}).\n  Run: hermes computer-use install")
         return 2

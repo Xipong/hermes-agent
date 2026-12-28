@@ -2445,6 +2445,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "placement": "auto",
     },
     "computer_use": {
+        # auto preserves the selected backend/driver and existing placement.
+        # linux/windows only require an already-selected driver on the native
+        # gateway platform; this never discovers or switches to another host.
+        "target": "auto",
         # cua-driver's upstream PostHog telemetry defaults ON; Hermes sets
         # CUA_DRIVER_RS_TELEMETRY_ENABLED=0 in every child env unless this is true.
         "cua_telemetry": False,

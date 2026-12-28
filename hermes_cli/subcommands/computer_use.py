@@ -37,6 +37,12 @@ def _cu_status(args) -> int:
     from hermes_cli.tools_config_cua import _cua_driver_contract_status, _cua_version_summary
     from tools.computer_use.cua_backend_driver import resolve_cua_driver_cmd
 
+    from tools.computer_use.target import ComputerUseTargetError, require_current_target
+    try:
+        require_current_target()
+    except ComputerUseTargetError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     path = resolve_cua_driver_cmd()
     override = _os.environ.get("HERMES_CUA_DRIVER_CMD", "").strip()
     if not path:
@@ -91,6 +97,9 @@ def _cu_perms_status(args) -> None:
     if bool(getattr(args, "json", False)):
         print(_json.dumps(st, indent=2, sort_keys=True))
         sys.exit(0 if st["ready"] else 1)
+    if st.get("target_error"):
+        print(st["target_error"], file=sys.stderr)
+        sys.exit(1)
     if not st["platform_supported"]:
         print(f"Computer Use is not supported on {st['platform']}.")
         sys.exit(1)

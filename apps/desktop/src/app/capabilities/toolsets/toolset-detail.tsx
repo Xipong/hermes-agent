@@ -96,7 +96,11 @@ export function ToolsetDetail({
         </div>
       )}
       {configure && toolset.name === 'computer_use' && (
-        <ComputerUsePanel onConfiguredChange={onConfiguredChange} profile={profile} />
+        <ComputerUsePanel
+          key={profileScopeKey(profile)}
+          onConfiguredChange={onConfiguredChange}
+          profile={profile}
+        />
       )}
       {/* Real-profile consent toggle ABOVE the backend/provider matrix — the
           config option users kept missing because its only GUI home was the

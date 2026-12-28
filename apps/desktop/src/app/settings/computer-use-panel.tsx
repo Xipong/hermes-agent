@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
-import { getActionStatus, getComputerUseStatus, grantComputerUsePermissions, type ProfileScope } from '@/hermes'
+import {
+  getActionStatus,
+  getComputerUseStatus,
+  grantComputerUsePermissions,
+  type ProfileScope,
+  saveHermesConfigRecord
+} from '@/hermes'
 import { useI18n } from '@/i18n'
 import { AlertTriangle, Check, ExternalLink, Loader2, RefreshCw, X } from '@/lib/icons'
 import { upsertDesktopActionTask } from '@/store/activity'
 import { notify, notifyError } from '@/store/notifications'
-import type { ComputerUseStatus } from '@/types/hermes'
+import type { ComputerUseStatus, ComputerUseTarget } from '@/types/hermes'
 
 import { Pill } from './primitives'
 
@@ -67,15 +73,24 @@ export function ComputerUsePanel({ onConfiguredChange, profile }: ComputerUsePan
   const [status, setStatus] = useState<ComputerUseStatus | null>(null)
   const [loading, setLoading] = useState(true)
   const [granting, setGranting] = useState(false)
+  const [selecting, setSelecting] = useState<ComputerUseTarget | null>(null)
   const activeRef = useRef(false)
 
   const refresh = useCallback(async () => {
     try {
-      setStatus(await getComputerUseStatus(profile))
+      const next = await getComputerUseStatus(profile)
+
+      if (activeRef.current) {
+        setStatus(next)
+      }
     } catch (err) {
-      notifyError(err, 'Could not read Computer Use status')
+      if (activeRef.current) {
+        notifyError(err, 'Could not read Computer Use status')
+      }
     } finally {
-      setLoading(false)
+      if (activeRef.current) {
+        setLoading(false)
+      }
     }
   }, [profile])
 
@@ -92,6 +107,10 @@ export function ComputerUsePanel({ onConfiguredChange, profile }: ComputerUsePan
 
     try {
       const started = await grantComputerUsePermissions(profile)
+
+      if (!activeRef.current) {
+        return
+      }
 
       if (!started.ok) {
         notifyError(new Error('spawn failed'), 'Could not request permissions')
@@ -114,6 +133,10 @@ export function ComputerUsePanel({ onConfiguredChange, profile }: ComputerUsePan
         }
 
         const polled = await getActionStatus(started.name, 200, profile)
+        if (!activeRef.current) {
+          break
+        }
+
         upsertDesktopActionTask(polled)
 
         if (!polled.running) {
@@ -123,7 +146,10 @@ export function ComputerUsePanel({ onConfiguredChange, profile }: ComputerUsePan
 
       if (activeRef.current) {
         await refresh()
-        onConfiguredChange?.()
+
+        if (activeRef.current) {
+          onConfiguredChange?.()
+        }
       }
     } catch (err) {
       if (activeRef.current) {
@@ -135,6 +161,29 @@ export function ComputerUsePanel({ onConfiguredChange, profile }: ComputerUsePan
       }
     }
   }, [onConfiguredChange, profile, refresh])
+
+  async function selectTarget(target: ComputerUseTarget) {
+    if (selecting || granting || target === status?.target || !status?.target_choices?.includes(target)) {
+      return
+    }
+
+    setSelecting(target)
+    try {
+      const result = await saveHermesConfigRecord({ computer_use: { target } }, profile)
+      if (!result.ok) {
+        throw new Error('Target was not saved')
+      }
+
+      if (activeRef.current) {
+        await refresh()
+        if (activeRef.current) onConfiguredChange?.()
+      }
+    } catch (err) {
+      if (activeRef.current) notifyError(err, 'Could not save Computer Use target')
+    } finally {
+      if (activeRef.current) setSelecting(null)
+    }
+  }
 
   if (loading) {
     return (
@@ -149,6 +198,35 @@ export function ComputerUsePanel({ onConfiguredChange, profile }: ComputerUsePan
     return null
   }
 
+  const targetControls = status.target_choices && (status.target_choices.length > 1 || status.target !== 'auto' || status.target_note) ? (
+    <div className="grid gap-1.5 rounded-lg bg-background/55 p-2.5">
+      <span className="text-sm font-medium">Computer Use target requirement</span>
+      <div className="flex flex-wrap gap-1" role="group" aria-label="Computer Use target requirement">
+        {status.target_choices.map(target => (
+          <Button
+            key={target}
+            aria-pressed={status.target === target}
+            disabled={!!selecting || granting || status.target === target}
+            onClick={() => void selectTarget(target)}
+            size="sm"
+            variant="text"
+          >
+            {target === 'auto' ? 'Automatic' : target === 'linux' ? 'Linux' : 'Windows'}
+          </Button>
+        ))}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Restricts the existing driver and placement. Start a new session after changing the requirement.
+      </p>
+      {status.target_note && <p className="text-xs text-muted-foreground">{status.target_note}</p>}
+      {status.target_error && <p role="alert" className="text-xs text-destructive">{status.target_error}</p>}
+    </div>
+  ) : null
+
+  if (status.target_error) {
+    return targetControls
+  }
+
   if (!status.platform_supported) {
     return (
       <p className="px-1 text-xs text-muted-foreground">
@@ -159,10 +237,13 @@ export function ComputerUsePanel({ onConfiguredChange, profile }: ComputerUsePan
 
   if (!status.installed) {
     return (
-      <p className="px-1 text-xs text-muted-foreground">
-        Install the cua-driver backend below to drive this machine.
-        {status.can_grant && ' Then grant Accessibility and Screen Recording here.'}
-      </p>
+      <>
+        {targetControls}
+        <p className="px-1 text-xs text-muted-foreground">
+          Install the cua-driver backend below to drive this machine.
+          {status.can_grant && ' Then grant Accessibility and Screen Recording here.'}
+        </p>
+      </>
     )
   }
 
@@ -170,6 +251,7 @@ export function ComputerUsePanel({ onConfiguredChange, profile }: ComputerUsePan
 
   return (
     <div className="grid gap-2">
+      {targetControls}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
         <div className="min-w-0">
           {status.can_grant ? (
@@ -232,7 +314,7 @@ export function ComputerUsePanel({ onConfiguredChange, profile }: ComputerUsePan
         </div>
       ) : (
         status.can_grant && (
-          <Button disabled={granting} onClick={() => void grant()} size="sm">
+          <Button disabled={granting || !!selecting} onClick={() => void grant()} size="sm">
             {granting ? <Loader2 className="size-3.5 animate-spin" /> : <ExternalLink className="size-3.5" />}
             {granting ? 'Waiting for approval…' : 'Grant permissions'}
           </Button>
