@@ -409,6 +409,36 @@ mcp_servers:
 
 An explicit entry in the server's `headers` mapping with the same name (any casing) always wins; the identity header never overrides your own header config. Invalid `identity_header` blocks are warned about and ignored — they never block the server from connecting. On stdio servers the key is ignored with a warning (stdio transports have no headers).
 
+## Reuse local MCP configurations in Desktop
+
+In the local profile's Add MCP server dialog, **Find MCP servers** previews
+supported entries from a selected client or configuration. The native consent
+dialog identifies the destination local profile. Cursor and Claude Desktop use
+their known dedicated MCP settings; for Claude Code, Codex, or another Hermes
+profile, select the appropriate configuration file yourself. Review an individual
+entry and choose Save to add it through the ordinary profile setup flow.
+Unrepresentable permissions, unsupported commands, or credential-bearing
+entries are skipped rather than copied. A selected Hermes profile YAML or JSON
+file preserves supported literal tool filters, utility options, and explicit
+timeouts. It does not import profile identity, unrelated settings, or secrets.
+
+A local service producer can hand its owner a plain JSON advertisement:
+
+```json
+{
+  "kind": "mcp-local-advertisements-v1",
+  "endpoints": {
+    "example": { "url": "http://localhost:1234/mcp" }
+  }
+}
+```
+
+Choose **Advertised local endpoints (unverified JSON)** to review that file.
+This is only the producer's declared metadata, not proof the endpoint is
+running. The preview does not contact the advertised address, start programs,
+scan local ports, or activate a server. Save is an explicit ordinary setup
+action, subject to the same current profile and transport checks.
+
 ## Basic configuration reference
 
 Hermes reads MCP config from `~/.hermes/config.yaml` under `mcp_servers`.

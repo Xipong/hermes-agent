@@ -170,7 +170,7 @@ export const en: Translations = {
       pasteNoMatch: 'Nothing here reads as a server. Fill the fields below instead.',
       findLocalMcp: 'Find MCP servers',
       findLocalMcpSource: 'Local client',
-      findLocalMcpHint: 'Choose a local client or a selected MCP configuration file. Search requires approval. Only public package and plain local endpoint settings are previewed; nothing is connected until you review and Save.',
+      findLocalMcpHint: 'Choose a local client or a selected MCP configuration file. Search requires approval. Only public package and plain local endpoint settings are previewed; nothing is connected until you review and Save. Advertised endpoints are not verified running.',
       findLocalMcpEmpty: 'No supported non-secret entries in this source.',
       findLocalMcpSkipped: 'Some private or unsupported settings were skipped.',
       findLocalMcpReview: 'Choose a server to review',

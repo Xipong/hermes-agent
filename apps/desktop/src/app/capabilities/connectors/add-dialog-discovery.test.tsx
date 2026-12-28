@@ -77,7 +77,7 @@ it('does not offer local discovery on a remote agent profile', () => {
   expect(discoverLocalMcp).not.toHaveBeenCalled()
 })
 
-it.each(['claude-desktop', 'claude-code-export', 'codex-export'] as const)(
+it.each(['claude-desktop', 'claude-code-export', 'codex-export', 'hermes-profile-export', 'advertised-manifest'] as const)(
   'reviews only the selected %s source and preserves normal explicit Save',
   async source => {
     const discoverLocalMcp = vi.fn(async () => ({

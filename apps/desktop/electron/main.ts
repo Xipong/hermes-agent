@@ -425,7 +425,7 @@ import {
   waitForManagedUpdateOperations
 } from './managed-ssh-update'
 import { registerMcpOauthCallbackIpc } from './mcp-oauth-callback-ipc'
-import { createLocalMcpDiscovery, isSelectedMcpExport, localMcpSourceLabel, previewCodexToml, readLocalMcpSource, sourceLocation } from './mcp-source-discovery'
+import { createLocalMcpDiscovery, isSelectedMcpExport, localMcpSourceLabel, previewAdvertisedManifest, previewCodexToml, previewHermesProfile, readLocalMcpSource, sourceLocation } from './mcp-source-discovery'
 import { isMediaCapturePermission } from './media-capture-permission'
 import { createMediaProtocolHandler, MEDIA_PROTOCOL, mediaProtocolDownloadName } from './media-protocol'
 import { fetchLocalMedia } from './media-range'
@@ -15764,7 +15764,7 @@ const discoverLocalMcp = createLocalMcpDiscovery<Electron.WebContents>({
       if (!parent || parent.isDestroyed() || !stillOwned()) return null
       const picked = await dialog.showOpenDialog(parent, {
         title: `Choose an MCP configuration from ${localMcpSourceLabel(source)}`,
-        filters: [{ name: 'MCP configuration', extensions: source === 'codex-export' ? ['toml', 'json'] : ['json'] }],
+        filters: [{ name: 'MCP configuration', extensions: source === 'codex-export' ? ['toml', 'json'] : source === 'hermes-profile-export' ? ['yaml', 'yml', 'json'] : ['json'] }],
         properties: ['openFile']
       })
       if (picked.canceled || picked.filePaths.length !== 1 || !stillOwned()) return null
@@ -15775,7 +15775,12 @@ const discoverLocalMcp = createLocalMcpDiscovery<Electron.WebContents>({
         const payload = bundledPayload(process.resourcesPath)
         return payload ? readLocalMcpSource(location, bytes => previewCodexToml(bytes, payload.storePython)) : null
       }
+      if (source === 'hermes-profile-export') {
+        if (!['.yaml', '.yml', '.json'].includes(extension)) return null
+        return readLocalMcpSource(location, bytes => previewHermesProfile(bytes, extension === '.json' ? 'json' : 'yaml'))
+      }
       if (extension !== '.json') return null
+      if (source === 'advertised-manifest') return readLocalMcpSource(location, previewAdvertisedManifest)
       return readLocalMcpSource(location)
     }
     const location = sourceLocation(source, process.platform, { home: app.getPath('home'), appData: app.getPath('appData') })

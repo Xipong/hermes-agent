@@ -258,7 +258,7 @@ function LocalMcpDiscovery({
           disabled={busy}
           onChange={event => {
             const next = event.currentTarget.value
-            if (next === 'cursor' || next === 'claude-desktop' || next === 'claude-code-export' || next === 'codex-export') {
+            if (next === 'cursor' || next === 'claude-desktop' || next === 'claude-code-export' || next === 'codex-export' || next === 'hermes-profile-export' || next === 'advertised-manifest') {
               setSource(next)
               setResult(null)
               setSelected('')
@@ -270,6 +270,8 @@ function LocalMcpDiscovery({
           <option value="claude-desktop">Claude Desktop</option>
           <option value="claude-code-export">Claude Code (selected JSON)</option>
           <option value="codex-export">Codex (selected TOML/JSON)</option>
+          <option value="hermes-profile-export">Hermes profile (selected YAML/JSON)</option>
+          <option value="advertised-manifest">Advertised local endpoints (unverified JSON)</option>
         </select>
         <Button disabled={busy} loading={busy} onClick={() => void discover()} size="xs" variant="outline">
           {copy.findLocalMcp}

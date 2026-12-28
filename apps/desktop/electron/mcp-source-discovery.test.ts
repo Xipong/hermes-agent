@@ -8,6 +8,8 @@ import {
   createLocalMcpDiscovery,
   extractLocalMcpCandidates,
   previewCodexToml,
+  previewHermesProfile,
+  previewAdvertisedManifest,
   readLocalMcpSource,
   sourceLocation
 } from './mcp-source-discovery'
@@ -204,4 +206,60 @@ it('preserves literal allow then deny, including empty allowlist, and explicit t
     { name: 'empty', config: { ...local, tools: { resources: false, prompts: false, include: [] } } },
     { name: 'denied', config: { ...local, tools: { resources: false, prompts: false, exclude: ['one'] } } }
   ], skipped: 4 })
+})
+
+it('reuses selected Hermes profile metadata with canonical include precedence and exact utility flags', () => {
+  const input = Buffer.from(`
+unrelated: { private: fixture-only }
+mcp_servers:
+  allowed:
+    url: 'http://localhost:1234/mcp'
+    timeout: 2
+    connect_timeout: 1.5
+    tools:
+      include: []
+      exclude: [one]
+      resources: false
+      prompts: true
+  denied:
+    command: uvx
+    args: [fixture-package]
+    tools:
+      exclude: [one]
+      resources: false
+      prompts: false
+  private:
+    url: 'http://localhost:1234/mcp'
+    headers: { authorization: fixture-only }
+  off:
+    url: 'http://localhost:1234/mcp'
+    enabled: false
+  glob:
+    url: 'http://localhost:1234/mcp'
+    tools: { include: ['*'] }
+`)
+  const result = previewHermesProfile(input, 'yaml')
+  expect(result).toEqual({ candidates: [
+    { name: 'allowed', config: { url: 'http://localhost:1234/mcp', timeout: 2, connect_timeout: 1.5,
+      tools: { include: [], resources: false, prompts: true } } },
+    { name: 'denied', config: { command: 'uvx', args: ['fixture-package'], tools: { exclude: ['one'], resources: false, prompts: false } } }
+  ], skipped: 3 })
+  expect(JSON.stringify(result)).not.toContain('fixture-only')
+  expect(previewHermesProfile(Buffer.from('x: &alias {url: http://localhost:1234/mcp}\nmcp_servers: {fixture: *alias}'), 'yaml')).toBeNull()
+  expect(previewHermesProfile(Buffer.from('mcp_servers: {fixture: !unknown {url: http://localhost:1234/mcp}}'), 'yaml')).toBeNull()
+  expect(previewHermesProfile(Buffer.from(JSON.stringify({ mcp_servers: { fixture: { url: 'http://localhost:1234/mcp' } } })), 'json')).toMatchObject({ skipped: 0 })
+})
+
+it('only previews explicitly advertised loopback metadata; no commands or unverified secret descriptors', () => {
+  const result = previewAdvertisedManifest(Buffer.from(JSON.stringify({
+    kind: 'mcp-local-advertisements-v1',
+    endpoints: {
+      fixture: { url: 'http://localhost:1234/mcp' },
+      external: { url: 'https://example.invalid/mcp' },
+      private: { url: 'http://localhost:1234/mcp', headers: { authorization: 'fixture-only' } },
+      package: { command: 'uvx', args: ['fixture'] }
+    }
+  })))
+  expect(result).toEqual({ candidates: [{ name: 'fixture', config: { url: 'http://localhost:1234/mcp' } }], skipped: 3 })
+  expect(previewAdvertisedManifest(Buffer.from(JSON.stringify({ endpoints: {} })))).toBeNull()
 })

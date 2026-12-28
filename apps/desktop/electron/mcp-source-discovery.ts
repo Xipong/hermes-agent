@@ -1,17 +1,18 @@
 import { spawn } from 'node:child_process'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { parseDocument, visit } from 'yaml'
 
 import { openFileForIpc } from './hardening'
 
 /** Only dedicated MCP settings or a user-selected client config; only sanitized descriptors are returned. */
-export type LocalMcpSource = 'cursor' | 'claude-desktop' | 'claude-code-export' | 'codex-export'
+export type LocalMcpSource = 'cursor' | 'claude-desktop' | 'claude-code-export' | 'codex-export' | 'hermes-profile-export' | 'advertised-manifest'
 export interface LocalMcpDiscoveryTarget {
   connectionId: 'local'
   profile: string
 }
 export type ImportedMcpPolicy = {
-  tools?: { include?: string[]; exclude?: string[]; resources: false; prompts: false }
+  tools?: { include?: string[]; exclude?: string[]; resources: boolean; prompts: boolean }
   connect_timeout?: number
   timeout?: number
 }
@@ -31,11 +32,13 @@ const MAX_CONFIG_BYTES = 256 * 1024
 const MAX_ENTRIES = 128
 const LABELS: Record<LocalMcpSource, string> = {
   cursor: 'Cursor', 'claude-desktop': 'Claude Desktop',
-  'claude-code-export': 'Claude Code (selected JSON)', 'codex-export': 'Codex (selected TOML/JSON)'
+  'claude-code-export': 'Claude Code (selected JSON)', 'codex-export': 'Codex (selected TOML/JSON)',
+  'hermes-profile-export': 'Hermes profile (selected YAML/JSON)',
+  'advertised-manifest': 'Advertised local endpoints (unverified JSON)'
 }
 
 export function isSelectedMcpExport(source: LocalMcpSource): boolean {
-  return source === 'claude-code-export' || source === 'codex-export'
+  return source === 'claude-code-export' || source === 'codex-export' || source === 'hermes-profile-export' || source === 'advertised-manifest'
 }
 type SourceLocation = { root: string; parts: readonly string[] }
 
@@ -44,7 +47,7 @@ export function localMcpSourceLabel(source: LocalMcpSource): string {
 }
 
 function knownSource(value: unknown): value is LocalMcpSource {
-  return value === 'cursor' || value === 'claude-desktop' || value === 'claude-code-export' || value === 'codex-export'
+  return value === 'cursor' || value === 'claude-desktop' || value === 'claude-code-export' || value === 'codex-export' || value === 'hermes-profile-export' || value === 'advertised-manifest'
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -155,6 +158,94 @@ export function extractLocalMcpCandidates(text: string): LocalMcpPreview {
     if (allowed) candidates.push({ name, config: { ...allowed, ...policy } })
   }
   return { candidates, skipped: entries.length - candidates.length }
+}
+
+/** Explicitly selected Hermes config. Do not select or enumerate profiles on
+ * behalf of the user. Match canonical source semantics, never lower its policy.
+ * Imported utility settings are explicit because Hermes otherwise defaults to on. */
+function canonicalHermesPolicy(raw: Record<string, unknown>): ImportedMcpPolicy | null {
+  const policy: ImportedMcpPolicy = {}
+  if ('tools' in raw) {
+    if (!record(raw.tools)) return null
+    const tools = raw.tools
+    if (Object.keys(tools).some(key => !['include', 'exclude', 'resources', 'prompts'].includes(key))) return null
+    const allow = 'include' in tools ? literalNames(tools.include) : undefined
+    const deny = 'exclude' in tools ? literalNames(tools.exclude) : undefined
+    if (allow === null || deny === null) return null
+    // Hermes' canonical include wins; unlike Codex, never subtract deny.
+    // Preserve source defaults and explicit flags, not a broader policy.
+    if (('resources' in tools && typeof tools.resources !== 'boolean') ||
+        ('prompts' in tools && typeof tools.prompts !== 'boolean')) return null
+    policy.tools = { resources: tools.resources !== false, prompts: tools.prompts !== false }
+    if (allow !== undefined) policy.tools.include = allow
+    else if (deny !== undefined) policy.tools.exclude = deny
+  }
+  for (const key of ['connect_timeout', 'timeout'] as const) {
+    if (!(key in raw)) continue
+    const n = raw[key]
+    if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0 || n > 86400) return null
+    policy[key] = n
+  }
+  return policy
+}
+
+export function previewHermesProfile(bytes: Buffer, format: 'json' | 'yaml'): LocalMcpPreview | null {
+  if (bytes.length > MAX_CONFIG_BYTES) return null
+  let parsed: unknown
+  try {
+    const text = bytes.toString('utf8')
+    if (format === 'json') parsed = JSON.parse(text)
+    else {
+      const doc = parseDocument(text, { schema: 'core', uniqueKeys: true, merge: false })
+      if (doc.errors.length || doc.warnings.length) return null
+      // Never resolve aliases or tags, including in the unrelated config.
+      let unsupported = false
+      visit(doc, { Alias: () => { unsupported = true }, Node: (_key, node) => {
+        if ('tag' in node && node.tag) unsupported = true
+      } })
+      if (unsupported) return null
+      parsed = doc.toJS({ maxAliasCount: 0 })
+    }
+  } catch {
+    return null
+  }
+  if (!record(parsed) || !record(parsed.mcp_servers)) return null
+  const entries = Object.entries(parsed.mcp_servers)
+  const candidates: LocalMcpCandidate[] = []
+  for (const [name, raw] of entries.slice(0, MAX_ENTRIES)) {
+    if (!safeName(name) || !record(raw)) continue
+    const policy = canonicalHermesPolicy(raw)
+    if (!policy) continue
+    const fields = Object.keys(raw).filter(key => !['tools', 'timeout', 'connect_timeout'].includes(key))
+    const allowed = typeof raw.url === 'string'
+      ? fields.every(key => ['url', 'transport'].includes(key)) &&
+        (raw.transport === undefined || raw.transport === 'http') && localEndpoint(raw.url)
+      : fields.every(key => ['command', 'args', 'transport'].includes(key)) &&
+        (raw.transport === undefined || raw.transport === 'stdio') && publicPackage(raw.command, raw.args)
+    if (allowed) candidates.push({ name, config: { ...allowed, ...policy } })
+  }
+  return { candidates, skipped: entries.length - candidates.length }
+}
+
+/** User-selected producer manifest; metadata only. Never claims liveness,
+ * performs network probes, or treats advertisement as permission to connect. */
+export function previewAdvertisedManifest(bytes: Buffer): LocalMcpPreview | null {
+  if (bytes.length > MAX_CONFIG_BYTES) return null
+  try {
+    const parsed: unknown = JSON.parse(bytes.toString('utf8'))
+    if (!record(parsed) || parsed.kind !== 'mcp-local-advertisements-v1' || !record(parsed.endpoints)) return null
+    if (Object.keys(parsed).some(key => key !== 'kind' && key !== 'endpoints')) return null
+    const entries = Object.entries(parsed.endpoints)
+    const candidates: LocalMcpCandidate[] = []
+    for (const [name, raw] of entries.slice(0, MAX_ENTRIES)) {
+      if (!safeName(name) || !record(raw) || Object.keys(raw).some(key => key !== 'url')) continue
+      const endpoint = localEndpoint(raw.url)
+      if (endpoint) candidates.push({ name, config: endpoint })
+    }
+    return { candidates, skipped: entries.length - candidates.length }
+  } catch {
+    return null
+  }
 }
 
 export function sourceLocation(
