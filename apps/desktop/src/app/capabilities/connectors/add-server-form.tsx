@@ -263,8 +263,8 @@ function LocalMcpDiscovery({
         >
           <option value="cursor">Cursor</option>
           <option value="claude-desktop">Claude Desktop</option>
-          <option value="claude-code-export">Claude Code (JSON export)</option>
-          <option value="codex-export">Codex (JSON export)</option>
+          <option value="claude-code-export">Claude Code (selected JSON)</option>
+          <option value="codex-export">Codex (selected TOML/JSON)</option>
         </select>
         <Button disabled={busy} loading={busy} onClick={() => void discover()} size="xs" variant="outline">
           {copy.findLocalMcp}

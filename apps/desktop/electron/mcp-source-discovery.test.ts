@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import {
   createLocalMcpDiscovery,
   extractLocalMcpCandidates,
+  previewCodexToml,
   readLocalMcpSource,
   sourceLocation
 } from './mcp-source-discovery'
@@ -152,4 +153,36 @@ it.each(['claude-code-export', 'codex-export'] as const)('uses only explicit con
   expect(consent).toHaveBeenCalledExactlyOnceWith(owner, source, target)
   expect(read).toHaveBeenCalledExactlyOnceWith(source, owner, expect.any(Function))
   expect(sourceLocation(source, 'linux', { home: '/fixture', appData: '/fixture' })).toBeNull()
+})
+
+// Real stdlib parser against synthetic TOML; no client configuration is read.
+it.runIf(!!process.env.HERMES_FIXTURE_PYTHON)('parses selected native TOML with a trusted Python and skips unsupported private or filter metadata', async () => {
+  const python = process.env.HERMES_FIXTURE_PYTHON!
+  const fixtureToml = Buffer.from(`
+private = "fixture-only"
+[mcp_servers.package]
+command = "uvx"
+args = ["fixture-package"]
+[mcp_servers.local]
+url = "http://localhost:1234/mcp"
+[mcp_servers.v6]
+url = "http://[::1]:1234/mcp"
+[mcp_servers.secret]
+url = "http://localhost:1234/mcp"
+bearer_token_env_var = "fixture-only"
+[mcp_servers.filtered]
+command = "uvx"
+args = ["fixture"]
+enabled_tools = ["one"]
+[mcp_servers.remote]
+url = "https://example.invalid/mcp"
+`)
+  const result = await previewCodexToml(fixtureToml, python)
+  expect(result).toEqual({ candidates: [
+    { name: 'package', config: { command: 'uvx', args: ['fixture-package'] } },
+    { name: 'local', config: { url: 'http://localhost:1234/mcp' } },
+    { name: 'v6', config: { url: 'http://[::1]:1234/mcp' } }
+  ], skipped: 3 })
+  expect(JSON.stringify(result)).not.toContain('fixture-only')
+  expect(await previewCodexToml(Buffer.from('not valid :'), python)).toBeNull()
 })

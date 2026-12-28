@@ -1,9 +1,10 @@
+import { spawn } from 'node:child_process'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import { openFileForIpc } from './hardening'
 
-/** Only dedicated user-level MCP settings, never general credentials or project directories. */
+/** Only dedicated MCP settings or a user-selected client config; only sanitized descriptors are returned. */
 export type LocalMcpSource = 'cursor' | 'claude-desktop' | 'claude-code-export' | 'codex-export'
 export interface LocalMcpDiscoveryTarget {
   connectionId: 'local'
@@ -25,7 +26,7 @@ const MAX_CONFIG_BYTES = 256 * 1024
 const MAX_ENTRIES = 128
 const LABELS: Record<LocalMcpSource, string> = {
   cursor: 'Cursor', 'claude-desktop': 'Claude Desktop',
-  'claude-code-export': 'Claude Code (JSON export)', 'codex-export': 'Codex (JSON export)'
+  'claude-code-export': 'Claude Code (selected JSON)', 'codex-export': 'Codex (selected TOML/JSON)'
 }
 
 export function isSelectedMcpExport(source: LocalMcpSource): boolean {
@@ -135,7 +136,11 @@ export function sourceLocation(
 
 /** The fixed, dedicated file only. Reject symlinks, hard links and network
  * shares through the existing read safety gate; bound all bytes read. */
-export async function readLocalMcpSource(location: SourceLocation): Promise<LocalMcpPreview | null> {
+export async function readLocalMcpSource(
+  location: SourceLocation,
+  decode: (bytes: Buffer) => LocalMcpPreview | null | Promise<LocalMcpPreview | null> = bytes =>
+    extractLocalMcpCandidates(bytes.toString('utf8'))
+): Promise<LocalMcpPreview | null> {
   try {
     // Refuse UNC roots before any filesystem operation. The existing opener
     // also refuses automatic reads of network shares and protected files.
@@ -163,15 +168,16 @@ export async function readLocalMcpSource(location: SourceLocation): Promise<Loca
       )
         return null
       const bytes = Buffer.alloc(size)
-      let read = 0
-      while (read < size) {
-        const part = await handle.read(bytes, read, size - read, read)
-        if (!part.bytesRead) return null
-        read += part.bytesRead
-      }
-      if ((await handle.stat()).size !== size) return null
       try {
-        return extractLocalMcpCandidates(bytes.toString('utf8'))
+        let read = 0
+        while (read < size) {
+          const part = await handle.read(bytes, read, size - read, read)
+          if (!part.bytesRead) return null
+          read += part.bytesRead
+        }
+        const after = await handle.stat()
+        if (after.size !== size || after.mtimeMs !== current.mtimeMs) return null
+        return await decode(bytes)
       } finally {
         bytes.fill(0)
       }
@@ -182,6 +188,106 @@ export async function readLocalMcpSource(location: SourceLocation): Promise<Loca
     // The UI never receives raw paths, credential-bearing content or errors.
     return null
   }
+}
+
+
+// Fixed parser program for the application's own bundled native Python. It reads
+// bytes from stdin, never receives a file path or invokes a command in the document.
+// Filter before emitting, then validate the resulting candidates again in JS.
+const TOML_MCP_PREVIEW = String.raw`
+import json
+import re
+import sys
+import tomllib
+from urllib.parse import urlsplit
+
+def sanitized(name, raw):
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", name) or name in {"__proto__", "constructor", "prototype"}:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    if "url" in raw:
+        if set(raw) - {"url", "type", "transport"} or not isinstance(raw["url"], str):
+            return None
+        value = raw["url"]
+        if not re.fullmatch(r"https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?(?:/|/mcp|/sse)?", value, re.ASCII):
+            return None
+        try:
+            if urlsplit(value).port == 0:
+                return None
+        except ValueError:
+            return None
+        return raw if raw.get("type", "http") == raw.get("transport", "http") == "http" else None
+    if set(raw) - {"command", "args", "type", "transport"}:
+        return None
+    if raw.get("type", "stdio") != "stdio" or raw.get("transport", "stdio") != "stdio":
+        return None
+    args = raw.get("args")
+    if not isinstance(args, list) or not all(isinstance(a, str) and len(a) <= 100 for a in args):
+        return None
+    if raw.get("command") == "npx" and len(args) == 2 and args[0] in ("-y", "--yes") and re.fullmatch(r"(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*(?:@[0-9a-z][0-9a-z.+-]*)?", args[1], re.I | re.ASCII):
+        return raw
+    if raw.get("command") == "uvx" and len(args) == 1 and re.fullmatch(r"[a-z0-9][a-z0-9._-]*(?:==[0-9][0-9a-z.+-]*)?", args[0], re.I | re.ASCII):
+        return raw
+    return None
+
+try:
+    doc = tomllib.loads(sys.stdin.buffer.read(262145).decode("utf-8"))
+    rows = doc.get("mcp_servers", {})
+    if not isinstance(rows, dict):
+        raise ValueError()
+    clean = {}
+    for name, cfg in list(rows.items())[:128]:
+        candidate = sanitized(name, cfg)
+        if candidate is not None:
+            clean[name] = candidate
+    print(json.dumps({"mcp_servers": clean, "skipped": len(rows) - len(clean)}))
+except Exception:
+    sys.exit(1)
+`
+
+export async function previewCodexToml(bytes: Buffer, bundledPython: string): Promise<LocalMcpPreview | null> {
+  if (bytes.length > MAX_CONFIG_BYTES || !path.isAbsolute(bundledPython)) return null
+  return new Promise(resolve => {
+    const child = spawn(bundledPython, ['-I', '-B', '-S', '-c', TOML_MCP_PREVIEW], {
+      env: process.platform === 'win32' && process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {},
+      stdio: ['pipe', 'pipe', 'ignore'],
+      windowsHide: true
+    })
+    let done = false
+    let size = 0
+    const chunks: Buffer[] = []
+    const finish = (result: LocalMcpPreview | null) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      resolve(result)
+    }
+    const timer = setTimeout(() => { child.kill(); finish(null) }, 3000)
+    child.on('error', () => finish(null))
+    child.stdin.on('error', () => { child.kill(); finish(null) })
+    child.stdout.on('data', (chunk: Buffer) => {
+      size += chunk.length
+      if (size > MAX_CONFIG_BYTES) { child.kill(); finish(null) }
+      else chunks.push(chunk)
+    })
+    child.on('close', status => {
+      if (done || status !== 0) { finish(null); return }
+      try {
+        const text = Buffer.concat(chunks).toString('utf8')
+        const raw: unknown = JSON.parse(text)
+        if (!record(raw) || !Number.isSafeInteger(raw.skipped) || (raw.skipped as number) < 0) {
+          finish(null)
+          return
+        }
+        const preview = extractLocalMcpCandidates(text)
+        finish({ ...preview, skipped: preview.skipped + (raw.skipped as number) })
+      } catch {
+        finish(null)
+      }
+    })
+    child.stdin.end(bytes)
+  })
 }
 
 export interface LocalMcpDiscoveryDeps<Owner> {
