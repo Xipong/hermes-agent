@@ -265,6 +265,23 @@ A server with `headers` and no `auth: oauth` authenticates with those headers on
 
 HTTP and SSE servers honor the standard proxy settings: `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` (a `socks://` alias is normalized to `socks5://`, and a value without a scheme such as `proxy.corp:3128` is read as `http://proxy.corp:3128`, as `curl` reads it), then the OS proxy (Windows registry, macOS system settings), with `NO_PROXY` hosts — including CIDR ranges and `*.example.com` patterns — connecting directly.
 
+### Finding tools on a known MCP server
+
+When Tool Search is enabled, use the exact configured server name in the
+existing `tool_search` call. For example, with a server named `editor`:
+
+```json
+{"server": "editor", "queries": []}
+```
+
+This lists the tools already available in the current execution context, in
+pages of up to ten. Follow `next_offset` in the result only when needed.
+For a particular task, use `"queries": ["read scene"]` instead to search only
+that server. Returned tools include their full schemas when they fit the
+response budget. Where a schema is omitted, use the existing `tool_describe`
+with the exact name. It never searches other server configurations, connects
+new servers, or bypasses the selected toolsets and tool filters.
+
 ### OAuth-authenticated HTTP servers
 
 Most hosted MCP servers (Cloudflare, Linear, Sentry, Atlassian, Asana, Figma, Stripe, …) require OAuth 2.1 instead of a static bearer token. Set `auth: oauth` and Hermes handles discovery, client identification, PKCE, token exchange, refresh, and step-up auth via the MCP Python SDK.
